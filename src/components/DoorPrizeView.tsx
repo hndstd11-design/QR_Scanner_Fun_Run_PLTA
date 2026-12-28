@@ -18,10 +18,13 @@ import {
 } from 'lucide-react';
 import type { Participant } from '../types';
 import { ConfettiCanvas } from './ConfettiCanvas';
+import { SpinWheelStage, type DrawCandidate } from './SpinWheelStage';
+import { CardDrawStage } from './CardDrawStage';
 import { cryptoRandomInt, doorPrizeAudio } from '../utils/doorPrizeAudio';
 import { formatClock } from '../utils/audio';
 
 type DrawMode = 'regular' | 'special';
+type VisualMode = 'roulette' | 'spin' | 'card';
 type SpecialPoolScope = 'combined' | 'putra' | 'putri';
 type ThemeId = 'emerald' | 'gold' | 'sport' | 'crimson';
 
@@ -152,6 +155,7 @@ const STORAGE_KEYS = {
   slots: 'funrun_dp_special_slots',
   winners: 'funrun_dp_winners',
   sound: 'funrun_dp_sound',
+  visualMode: 'funrun_dp_visual_mode',
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -182,6 +186,10 @@ export function DoorPrizeView({ participants }: DoorPrizeViewProps) {
   const drawTimerRef = useRef<number | null>(null);
 
   const [drawMode, setDrawMode] = useState<DrawMode>('regular');
+  const [visualMode, setVisualMode] = useState<VisualMode>(() => {
+    const saved = readStorage<VisualMode>(STORAGE_KEYS.visualMode, 'roulette');
+    return saved === 'spin' || saved === 'card' || saved === 'roulette' ? saved : 'roulette';
+  });
   const [specialScope, setSpecialScope] = useState<SpecialPoolScope>('combined');
   const [onlyCheckedIn, setOnlyCheckedIn] = useState(true);
   const [excludeWinners, setExcludeWinners] = useState(true);
@@ -236,10 +244,11 @@ export function DoorPrizeView({ participants }: DoorPrizeViewProps) {
       localStorage.setItem(STORAGE_KEYS.slots, JSON.stringify(slots));
       localStorage.setItem(STORAGE_KEYS.winners, JSON.stringify(winners));
       localStorage.setItem(STORAGE_KEYS.sound, JSON.stringify(soundEnabled));
+      localStorage.setItem(STORAGE_KEYS.visualMode, JSON.stringify(visualMode));
     } catch {
       // Ignore storage quota errors
     }
-  }, [themeId, stageTitle, prizes, slots, winners, soundEnabled]);
+  }, [themeId, stageTitle, prizes, slots, winners, soundEnabled, visualMode]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -347,43 +356,35 @@ export function DoorPrizeView({ participants }: DoorPrizeViewProps) {
     setPickerQuery('');
   };
 
-  const handleStartDraw = useCallback(() => {
-    if (isDrawing) return;
-    setStatusNotice(null);
+  const getCategoryLabel = useCallback(() => {
+    return drawMode === 'special'
+      ? specialScope === 'putra'
+        ? 'Spesial Podium 10K Putra (1–7)'
+        : specialScope === 'putri'
+          ? 'Spesial Podium 10K Putri (1–3)'
+          : 'Spesial Podium 10K (Putra 1–7 & Putri 1–3)'
+      : 'Door Prize Reguler';
+  }, [drawMode, specialScope]);
 
-    if (eligiblePool.length === 0) {
-      setStatusNotice(
-        drawMode === 'special'
-          ? 'Belum ada kandidat di slot Podium 10K. Pilih peserta ke daftar Potensial Putra 1–7 atau Putri 1–3 terlebih dahulu.'
-          : onlyCheckedIn
-            ? 'Belum ada peserta yang memenuhi syarat (Sudah Check-In & belum menang). Coba matikan filter "Hanya yang sudah Check-In" atau pastikan data Spreadsheet tersinkron.'
-            : 'Daftar peserta masih kosong. Hubungkan Google Apps Script pada tab Koneksi terlebih dahulu.'
-      );
-      return;
-    }
+  const getEmptyPoolMessage = useCallback(() => {
+    return drawMode === 'special'
+      ? 'Belum ada kandidat di slot Podium 10K. Pilih peserta ke daftar Potensial Putra 1–7 atau Putri 1–3 terlebih dahulu.'
+      : onlyCheckedIn
+        ? 'Belum ada peserta yang memenuhi syarat (Sudah Check-In & belum menang). Coba matikan filter "Hanya yang sudah Check-In" atau pastikan data Spreadsheet tersinkron.'
+        : 'Daftar peserta masih kosong. Hubungkan Google Apps Script pada tab Koneksi terlebih dahulu.';
+  }, [drawMode, onlyCheckedIn]);
 
-    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const winnerIdx = cryptoRandomInt(eligiblePool.length);
-    const chosen = eligiblePool[winnerIdx];
-    const categoryLabel =
-      drawMode === 'special'
-        ? specialScope === 'putra'
-          ? 'Spesial Podium 10K Putra (1–7)'
-          : specialScope === 'putri'
-            ? 'Spesial Podium 10K Putri (1–3)'
-            : 'Spesial Podium 10K (Putra 1–7 & Putri 1–3)'
-        : 'Door Prize Reguler';
-
-    const finalize = () => {
+  const recordWinner = useCallback(
+    (chosen: DrawCandidate, poolSize: number) => {
       const record: WinnerRecord = {
         id: `${Date.now()}-${cryptoRandomInt(100000)}`,
         prizeName: activePrize.name,
         drawMode,
-        categoryLabel,
+        categoryLabel: getCategoryLabel(),
         bib: chosen.bib,
         nama: chosen.nama,
         nip: chosen.nip,
-        poolSize: eligiblePool.length,
+        poolSize,
         wonAt: new Date().toISOString(),
       };
       setDisplayCandidate(chosen);
@@ -392,7 +393,23 @@ export function DoorPrizeView({ participants }: DoorPrizeViewProps) {
       setIsDrawing(false);
       setConfettiKey((k) => k + 1);
       doorPrizeAudio.playWinnerFanfare(soundEnabled);
-    };
+    },
+    [activePrize.name, drawMode, getCategoryLabel, soundEnabled]
+  );
+
+  const handleStartDraw = useCallback(() => {
+    if (isDrawing) return;
+    setStatusNotice(null);
+
+    if (eligiblePool.length === 0) {
+      setStatusNotice(getEmptyPoolMessage());
+      return;
+    }
+
+    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const winnerIdx = cryptoRandomInt(eligiblePool.length);
+    const chosen = eligiblePool[winnerIdx];
+    const finalize = () => recordWinner(chosen, eligiblePool.length);
 
     setIsDrawing(true);
     setRevealedWinner(null);
@@ -435,7 +452,7 @@ export function DoorPrizeView({ participants }: DoorPrizeViewProps) {
     };
 
     runStep();
-  }, [isDrawing, eligiblePool, drawMode, specialScope, onlyCheckedIn, activePrize.name, soundEnabled]);
+  }, [isDrawing, eligiblePool, getEmptyPoolMessage, recordWinner, soundEnabled]);
 
   const handleAddPrize = (e: React.FormEvent) => {
     e.preventDefault();
@@ -641,82 +658,194 @@ export function DoorPrizeView({ participants }: DoorPrizeViewProps) {
           </p>
         </div>
 
-        {/* Center Winner Display */}
-        <div
-          className={`w-full max-w-2xl py-8 px-5 sm:px-8 border-y border-white/15 transition-transform duration-200 ${
-            revealedWinner ? 'scale-[1.03]' : isDrawing ? 'scale-[0.99]' : 'scale-100'
-          }`}
-        >
-          {displayCandidate ? (
-            <div className="space-y-2.5">
-              <p
-                className={`font-mono text-4xl sm:text-6xl font-bold tabular-nums tracking-wider ${activeTheme.accentText}`}
-              >
-                {displayCandidate.bib}
-              </p>
-              <p className="font-display text-2xl sm:text-4xl font-bold text-white break-words">
-                {displayCandidate.nama}
-              </p>
-              <p className={`text-xs sm:text-sm ${activeTheme.subText}`}>
-                NIP <span className="font-mono text-white/90">{displayCandidate.nip}</span>
-                <span aria-hidden="true"> · </span>
-                {displayCandidate.sublabel}
-              </p>
-              {revealedWinner && (
-                <p className="pt-2 text-xs sm:text-sm font-semibold text-emerald-300 inline-flex items-center gap-1.5">
-                  <Award className="w-4 h-4" aria-hidden="true" />
-                  Selamat kepada pemenang — diundi adil dari {revealedWinner.poolSize} kandidat
-                </p>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-2 py-4">
-              <p className={`font-mono text-3xl sm:text-5xl font-bold ${activeTheme.accentText} opacity-80`}>
-                ----
-              </p>
-              <p className="font-display text-lg sm:text-2xl font-semibold text-white">
-                Siap Mengundi Pemenang
-              </p>
-              <p className={`text-xs sm:text-sm ${activeTheme.subText} tabular-nums`}>
-                {eligiblePool.length} kandidat memenuhi syarat saat ini
-              </p>
-            </div>
-          )}
-        </div>
-
-        {statusNotice && (
-          <p className="text-xs sm:text-sm text-amber-200 max-w-lg leading-relaxed">
-            {statusNotice}
-          </p>
-        )}
-
-        {/* Primary draw CTA */}
-        <div className="flex flex-wrap items-center justify-center gap-3">
-          <button
-            type="button"
-            onClick={handleStartDraw}
-            disabled={isDrawing}
-            className={`min-h-[52px] px-8 rounded-2xl ${activeTheme.accentBtn} ${activeTheme.accentBtnHover} ${activeTheme.accentBtnText} text-sm sm:text-base font-bold inline-flex items-center gap-2.5 transition-all cursor-pointer disabled:opacity-65 disabled:cursor-not-allowed active:scale-[0.98]`}
-          >
-            <Shuffle className={`w-5 h-5 ${isDrawing ? 'animate-spin' : ''}`} aria-hidden="true" />
-            {isDrawing ? 'Mengacak Nama...' : revealedWinner ? 'Undi Pemenang Berikutnya' : 'Mulai Undian'}
-          </button>
-
-          {revealedWinner && !isDrawing && (
+        {/* Visual mode switcher */}
+        <div className="flex items-center gap-1 p-1 rounded-xl border border-white/15 bg-black/25">
+          {(
+            [
+              { id: 'roulette', label: 'Acak Nama' },
+              { id: 'spin', label: 'Roda Spin' },
+              { id: 'card', label: 'Pilih Kartu' },
+            ] as Array<{ id: VisualMode; label: string }>
+          ).map((mode) => (
             <button
+              key={mode.id}
               type="button"
+              disabled={isDrawing}
               onClick={() => {
-                handleRemoveWinner(revealedWinner.id);
+                setVisualMode(mode.id);
                 setRevealedWinner(null);
                 setDisplayCandidate(null);
+                setStatusNotice(null);
               }}
-              className="min-h-[52px] px-5 rounded-2xl border border-white/20 hover:bg-white/10 text-white text-xs sm:text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
+              className={`min-h-[36px] px-3.5 sm:px-4 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                visualMode === mode.id
+                  ? `${activeTheme.accentBtn} ${activeTheme.accentBtnText}`
+                  : 'text-white/80 hover:text-white hover:bg-white/10'
+              }`}
             >
-              <RotateCcw className="w-4 h-4" aria-hidden="true" />
-              Undi Ulang
+              {mode.label}
             </button>
-          )}
+          ))}
         </div>
+
+        {/* Center Winner Display by visual mode */}
+        {visualMode === 'roulette' && (
+          <>
+            <div
+              className={`w-full max-w-2xl py-8 px-5 sm:px-8 border-y border-white/15 transition-transform duration-200 ${
+                revealedWinner ? 'scale-[1.03]' : isDrawing ? 'scale-[0.99]' : 'scale-100'
+              }`}
+            >
+              {displayCandidate ? (
+                <div className="space-y-2.5">
+                  <p
+                    className={`font-mono text-4xl sm:text-6xl font-bold tabular-nums tracking-wider ${activeTheme.accentText}`}
+                  >
+                    {displayCandidate.bib}
+                  </p>
+                  <p className="font-display text-2xl sm:text-4xl font-bold text-white break-words">
+                    {displayCandidate.nama}
+                  </p>
+                  <p className={`text-xs sm:text-sm ${activeTheme.subText}`}>
+                    NIP <span className="font-mono text-white/90">{displayCandidate.nip}</span>
+                    <span aria-hidden="true"> · </span>
+                    {displayCandidate.sublabel}
+                  </p>
+                  {revealedWinner && (
+                    <p className="pt-2 text-xs sm:text-sm font-semibold text-emerald-300 inline-flex items-center gap-1.5">
+                      <Award className="w-4 h-4" aria-hidden="true" />
+                      Selamat kepada pemenang — diundi adil dari {revealedWinner.poolSize} kandidat
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2 py-4">
+                  <p className={`font-mono text-3xl sm:text-5xl font-bold ${activeTheme.accentText} opacity-80`}>
+                    ----
+                  </p>
+                  <p className="font-display text-lg sm:text-2xl font-semibold text-white">
+                    Siap Mengundi Pemenang
+                  </p>
+                  <p className={`text-xs sm:text-sm ${activeTheme.subText} tabular-nums`}>
+                    {eligiblePool.length} kandidat memenuhi syarat saat ini
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {statusNotice && (
+              <p className="text-xs sm:text-sm text-amber-200 max-w-lg leading-relaxed">
+                {statusNotice}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={handleStartDraw}
+                disabled={isDrawing}
+                className={`min-h-[52px] px-8 rounded-2xl ${activeTheme.accentBtn} ${activeTheme.accentBtnHover} ${activeTheme.accentBtnText} text-sm sm:text-base font-bold inline-flex items-center gap-2.5 transition-all cursor-pointer disabled:opacity-65 disabled:cursor-not-allowed active:scale-[0.98]`}
+              >
+                <Shuffle className={`w-5 h-5 ${isDrawing ? 'animate-spin' : ''}`} aria-hidden="true" />
+                {isDrawing ? 'Mengacak Nama...' : revealedWinner ? 'Undi Pemenang Berikutnya' : 'Mulai Undian'}
+              </button>
+
+              {revealedWinner && !isDrawing && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleRemoveWinner(revealedWinner.id);
+                    setRevealedWinner(null);
+                    setDisplayCandidate(null);
+                  }}
+                  className="min-h-[52px] px-5 rounded-2xl border border-white/20 hover:bg-white/10 text-white text-xs sm:text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                  Undi Ulang
+                </button>
+              )}
+            </div>
+          </>
+        )}
+
+        {visualMode === 'spin' && (
+          <>
+            <SpinWheelStage
+              pool={eligiblePool}
+              soundEnabled={soundEnabled}
+              accentColor={activeTheme.swatch}
+              confettiColors={activeTheme.confetti}
+              accentText={activeTheme.accentText}
+              accentBtn={activeTheme.accentBtn}
+              accentBtnHover={activeTheme.accentBtnHover}
+              accentBtnText={activeTheme.accentBtnText}
+              subText={activeTheme.subText}
+              isFullscreen={isFullscreen}
+              onSpinStart={() => {
+                setStatusNotice(null);
+                setRevealedWinner(null);
+              }}
+              onWinner={recordWinner}
+              onEmptyPool={() => setStatusNotice(getEmptyPoolMessage())}
+              revealedWinnerLabel={
+                revealedWinner
+                  ? `Selamat kepada pemenang — diundi adil dari ${revealedWinner.poolSize} kandidat`
+                  : null
+              }
+              onResetWinner={
+                revealedWinner
+                  ? () => {
+                      handleRemoveWinner(revealedWinner.id);
+                      setRevealedWinner(null);
+                    }
+                  : undefined
+              }
+            />
+            {statusNotice && (
+              <p className="text-xs sm:text-sm text-amber-200 max-w-lg leading-relaxed">
+                {statusNotice}
+              </p>
+            )}
+          </>
+        )}
+
+        {visualMode === 'card' && (
+          <>
+            <CardDrawStage
+              pool={eligiblePool}
+              soundEnabled={soundEnabled}
+              accentText={activeTheme.accentText}
+              accentBtn={activeTheme.accentBtn}
+              accentBtnHover={activeTheme.accentBtnHover}
+              accentBtnText={activeTheme.accentBtnText}
+              subText={activeTheme.subText}
+              onDrawStart={() => {
+                setStatusNotice(null);
+                setRevealedWinner(null);
+              }}
+              onWinner={recordWinner}
+              onEmptyPool={() => setStatusNotice(getEmptyPoolMessage())}
+              revealedWinnerLabel={
+                revealedWinner
+                  ? `Selamat kepada pemenang — diundi adil dari ${revealedWinner.poolSize} kandidat`
+                  : null
+              }
+              onResetWinner={
+                revealedWinner
+                  ? () => {
+                      handleRemoveWinner(revealedWinner.id);
+                      setRevealedWinner(null);
+                    }
+                  : undefined
+              }
+            />
+            {statusNotice && (
+              <p className="text-xs sm:text-sm text-amber-200 max-w-lg leading-relaxed">
+                {statusNotice}
+              </p>
+            )}
+          </>
+        )}
 
         {/* Fair draw rules footer inside stage */}
         <div className={`flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs ${activeTheme.subText}`}>
