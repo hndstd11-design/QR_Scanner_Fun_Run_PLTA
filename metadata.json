@@ -1,0 +1,6 @@
+{
+  "name": "Fun Run 2027 Live Scanner",
+  "description": "Aplikasi QR Check-In Fun Run Ramadhan 2027 dengan koneksi otomatis real-time ke Google Apps Script dan sinkronisasi lintas perangkat.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
