@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
 import { Camera, CameraOff, SwitchCamera, Volume2, VolumeX, ArrowRight, Loader2 } from 'lucide-react';
 import type { CheckInSource } from '../types';
+import { playScanBeep, SOUND_OPTIONS, type SoundStyle } from '../utils/audio';
 
 interface QrScannerPanelProps {
   cameraActive: boolean;
@@ -10,6 +11,8 @@ interface QrScannerPanelProps {
   submitting: boolean;
   soundEnabled: boolean;
   onToggleSound: () => void;
+  soundStyle: SoundStyle;
+  onSoundStyleChange: (style: SoundStyle) => void;
   autoDismissModal: boolean;
   onToggleAutoDismiss: () => void;
 }
@@ -21,6 +24,8 @@ export function QrScannerPanel({
   submitting,
   soundEnabled,
   onToggleSound,
+  soundStyle,
+  onSoundStyleChange,
   autoDismissModal,
   onToggleAutoDismiss,
 }: QrScannerPanelProps) {
@@ -206,6 +211,39 @@ export function QrScannerPanel({
           </button>
         </div>
       )}
+
+      {/* Pengaturan suara scan */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 text-xs">
+        <label htmlFor="scan-sound-select" className="text-[#9FC4B8] shrink-0">
+          Suara check-in
+        </label>
+        <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
+          <select
+            id="scan-sound-select"
+            value={soundStyle}
+            disabled={!soundEnabled}
+            onChange={(e) => {
+              const next = e.target.value as SoundStyle;
+              onSoundStyleChange(next);
+              playScanBeep('success', true, next);
+            }}
+            className="min-h-[38px] rounded-lg border border-[#1E4F40] bg-[#051612] px-3 text-xs text-[#F1F7F4] focus:border-amber-400 focus:outline-none transition-colors disabled:opacity-45 cursor-pointer"
+          >
+            {SOUND_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => playScanBeep('success', true, soundStyle)}
+            className="min-h-[38px] px-3 rounded-lg border border-[#1E4F40] bg-[#071A14] hover:bg-[#103329] text-[#D6E4DE] hover:text-amber-300 font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          >
+            Tes Suara
+          </button>
+        </div>
+      </div>
 
       {/* Manual BIB / Barcode gun input */}
       <form onSubmit={handleManualSubmit} className="pt-4 border-t border-[#184235] space-y-2 mt-auto">

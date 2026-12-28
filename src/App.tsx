@@ -21,7 +21,7 @@ import { CheckInModal } from './components/CheckInModal';
 import { ParticipantsView } from './components/ParticipantsView';
 import { HistoryView } from './components/HistoryView';
 import { ConnectionView } from './components/ConnectionView';
-import { formatClock, playScanBeep } from './utils/audio';
+import { formatClock, playScanBeep, SOUND_OPTIONS, type SoundStyle } from './utils/audio';
 import { DirectGasSyncClient, isStaticHostMode } from './utils/directGasClient';
 
 type ActiveTab = 'scanner' | 'participants' | 'history' | 'connection';
@@ -64,6 +64,14 @@ export default function App() {
       return true;
     }
   });
+  const [soundStyle, setSoundStyle] = useState<SoundStyle>(() => {
+    try {
+      const saved = localStorage.getItem('funrun_sound_style') as SoundStyle | null;
+      return saved && SOUND_OPTIONS.some((o) => o.id === saved) ? saved : 'chime';
+    } catch {
+      return 'chime';
+    }
+  });
   const [autoDismissModal, setAutoDismissModal] = useState<boolean>(() => {
     try {
       return localStorage.getItem('funrun_auto_dismiss') !== 'off';
@@ -74,6 +82,8 @@ export default function App() {
 
   const soundRef = useRef(soundEnabled);
   soundRef.current = soundEnabled;
+  const soundStyleRef = useRef(soundStyle);
+  soundStyleRef.current = soundStyle;
   const directClientRef = useRef<DirectGasSyncClient | null>(null);
   const [useDirectMode, setUseDirectMode] = useState<boolean>(() => isStaticHostMode());
 
@@ -168,6 +178,15 @@ export default function App() {
     });
   }, []);
 
+  const handleSoundStyleChange = useCallback((next: SoundStyle) => {
+    setSoundStyle(next);
+    try {
+      localStorage.setItem('funrun_sound_style', next);
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
+
   const toggleAutoDismiss = useCallback(() => {
     setAutoDismissModal((prev) => {
       const next = !prev;
@@ -199,11 +218,11 @@ export default function App() {
       setModalResult(data);
 
       if (data.status === 'success') {
-        playScanBeep('success', soundRef.current);
+        playScanBeep('success', soundRef.current, soundStyleRef.current);
       } else if (data.status === 'already_checked_in' || data.status === 'queued') {
-        playScanBeep('warning', soundRef.current);
+        playScanBeep('warning', soundRef.current, soundStyleRef.current);
       } else {
-        playScanBeep('error', soundRef.current);
+        playScanBeep('error', soundRef.current, soundStyleRef.current);
       }
     } catch {
       const fallback: CheckInResponse = {
@@ -214,7 +233,7 @@ export default function App() {
       };
       setLastResult(fallback);
       setModalResult(fallback);
-      playScanBeep('error', soundRef.current);
+      playScanBeep('error', soundRef.current, soundStyleRef.current);
     } finally {
       setSubmitting(false);
       setCheckingBib(null);
@@ -418,6 +437,8 @@ export default function App() {
                   submitting={submitting}
                   soundEnabled={soundEnabled}
                   onToggleSound={toggleSound}
+                  soundStyle={soundStyle}
+                  onSoundStyleChange={handleSoundStyleChange}
                   autoDismissModal={autoDismissModal}
                   onToggleAutoDismiss={toggleAutoDismiss}
                 />
