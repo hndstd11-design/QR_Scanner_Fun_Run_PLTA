@@ -217,6 +217,7 @@ export function DoorPrizeView({ participants }: DoorPrizeViewProps) {
   // Slot picker modal
   const [pickingSlot, setPickingSlot] = useState<string | null>(null);
   const [pickerQuery, setPickerQuery] = useState('');
+  const [showResetModal, setShowResetModal] = useState(false);
 
   // Draw animation state
   const [isDrawing, setIsDrawing] = useState(false);
@@ -474,6 +475,22 @@ export function DoorPrizeView({ participants }: DoorPrizeViewProps) {
 
   const handleRemoveWinner = (id: string) => {
     setWinners((prev) => prev.filter((w) => w.id !== id));
+  };
+
+  const handleResetDraw = (clearPodiumSlots: boolean) => {
+    if (drawTimerRef.current !== null) {
+      window.clearTimeout(drawTimerRef.current);
+      drawTimerRef.current = null;
+    }
+    setIsDrawing(false);
+    setWinners([]);
+    setRevealedWinner(null);
+    setDisplayCandidate(null);
+    setStatusNotice(null);
+    if (clearPodiumSlots) {
+      setSlots(INITIAL_SLOTS);
+    }
+    setShowResetModal(false);
   };
 
   const handleExportWinners = () => {
@@ -1096,15 +1113,26 @@ export function DoorPrizeView({ participants }: DoorPrizeViewProps) {
                 {winners.length} pemenang tersimpan · Transparan lengkap dengan jumlah kandidat &amp; waktu undian
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleExportWinners}
-              disabled={winners.length === 0}
-              className="min-h-[38px] px-3.5 rounded-xl border border-[#1E4F40] bg-[#071A14] hover:bg-[#103329] text-[#E3EFEA] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              Unduh CSV
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowResetModal(true)}
+                disabled={winners.length === 0 && filledPutraCount + filledPutriCount === 0 && !displayCandidate}
+                className="min-h-[38px] px-3.5 rounded-xl border border-rose-400/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                Reset Undian
+              </button>
+              <button
+                type="button"
+                onClick={handleExportWinners}
+                disabled={winners.length === 0}
+                className="min-h-[38px] px-3.5 rounded-xl border border-[#1E4F40] bg-[#071A14] hover:bg-[#103329] text-[#E3EFEA] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                Unduh CSV
+              </button>
+            </div>
           </div>
 
           {winners.length === 0 ? (
@@ -1224,6 +1252,55 @@ export function DoorPrizeView({ participants }: DoorPrizeViewProps) {
                 ))
               )}
             </ul>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation dialog for Reset Undian */}
+      {showResetModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reset-draw-title"
+          onClick={() => setShowResetModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-rose-400/35 bg-[#082019] p-6 shadow-2xl space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1.5">
+              <h3 id="reset-draw-title" className="font-display text-lg font-bold text-white">
+                Reset Undian Door Prize?
+              </h3>
+              <p className="text-xs sm:text-sm text-[#B8D0C6] leading-relaxed">
+                Tindakan ini akan menghapus {winners.length} pemenang tercatat dan mengembalikan seluruh peserta ke pool undian. Daftar hadiah dan tema tetap tersimpan.
+              </p>
+            </div>
+
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => handleResetDraw(false)}
+                className="w-full min-h-[44px] rounded-xl bg-amber-400 hover:bg-amber-300 text-[#051612] text-sm font-semibold transition-colors cursor-pointer"
+              >
+                Reset Pemenang Saja
+              </button>
+              <button
+                type="button"
+                onClick={() => handleResetDraw(true)}
+                className="w-full min-h-[44px] rounded-xl border border-rose-400/40 bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 text-sm font-semibold transition-colors cursor-pointer"
+              >
+                Reset Pemenang &amp; Slot Podium 10K
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowResetModal(false)}
+                className="w-full min-h-[42px] rounded-xl text-[#9FC4B8] hover:text-white text-xs font-medium transition-colors cursor-pointer"
+              >
+                Batal
+              </button>
+            </div>
           </div>
         </div>
       )}
