@@ -22,6 +22,7 @@ import { ParticipantsView } from './components/ParticipantsView';
 import { HistoryView } from './components/HistoryView';
 import { ConnectionView } from './components/ConnectionView';
 import { formatClock, playScanBeep } from './utils/audio';
+import { DirectGasSyncClient, isStaticHostMode } from './utils/directGasClient';
 
 type ActiveTab = 'scanner' | 'participants' | 'history' | 'connection';
 
@@ -73,42 +74,87 @@ export default function App() {
 
   const soundRef = useRef(soundEnabled);
   soundRef.current = soundEnabled;
+  const directClientRef = useRef<DirectGasSyncClient | null>(null);
+  const [useDirectMode, setUseDirectMode] = useState<boolean>(() => isStaticHostMode());
 
-  // Automatic real-time Server-Sent Events connection with native auto-reconnect
+  // Real-time connection: SSE server mode on Node/AI Studio, direct Apps Script polling on static hosts like GitHub Pages
   useEffect(() => {
-    const es = new EventSource('/api/events');
+    let active = true;
+    let unsubscribeDirect: (() => void) | null = null;
+    let es: EventSource | null = null;
 
-    es.onopen = () => {
+    const activateDirectMode = () => {
+      if (!active) return;
+      if (!directClientRef.current) {
+        directClientRef.current = new DirectGasSyncClient();
+      }
+      setUseDirectMode(true);
       setSseConnected(true);
+      unsubscribeDirect = directClientRef.current.subscribe((snapshot) => {
+        if (active) setState(snapshot);
+      });
     };
 
-    es.addEventListener('state', (evt) => {
-      try {
-        const snapshot = JSON.parse((evt as MessageEvent).data) as ServerStateSnapshot;
+    if (useDirectMode) {
+      activateDirectMode();
+      return () => {
+        active = false;
+        unsubscribeDirect?.();
+      };
+    }
+
+    // Probe backend briefly so custom static domains fall back cleanly without staying stuck offline
+    fetch('/api/state', { cache: 'no-store' })
+      .then((resp) => {
+        const contentType = resp.headers.get('content-type') || '';
+        if (!resp.ok || !contentType.includes('application/json')) {
+          throw new Error('NO_BACKEND');
+        }
+        return resp.json() as Promise<ServerStateSnapshot>;
+      })
+      .then((snapshot) => {
+        if (!active) return;
         setState(snapshot);
         setSseConnected(true);
-      } catch {
-        // Ignore malformed event payload
-      }
-    });
+        es = new EventSource('/api/events');
 
-    es.addEventListener('presence', (evt) => {
-      try {
-        const payload = JSON.parse((evt as MessageEvent).data) as { connectedClients: number };
-        setState((prev) => ({ ...prev, connectedClients: payload.connectedClients }));
-      } catch {
-        // Ignore malformed presence payload
-      }
-    });
+        es.onopen = () => {
+          setSseConnected(true);
+        };
 
-    es.onerror = () => {
-      setSseConnected(false);
-    };
+        es.addEventListener('state', (evt) => {
+          try {
+            const nextSnap = JSON.parse((evt as MessageEvent).data) as ServerStateSnapshot;
+            setState(nextSnap);
+            setSseConnected(true);
+          } catch {
+            // Ignore malformed event payload
+          }
+        });
+
+        es.addEventListener('presence', (evt) => {
+          try {
+            const payload = JSON.parse((evt as MessageEvent).data) as { connectedClients: number };
+            setState((prev) => ({ ...prev, connectedClients: payload.connectedClients }));
+          } catch {
+            // Ignore malformed presence payload
+          }
+        });
+
+        es.onerror = () => {
+          setSseConnected(false);
+        };
+      })
+      .catch(() => {
+        activateDirectMode();
+      });
 
     return () => {
-      es.close();
+      active = false;
+      es?.close();
+      unsubscribeDirect?.();
     };
-  }, []);
+  }, [useDirectMode]);
 
   const toggleSound = useCallback(() => {
     setSoundEnabled((prev) => {
@@ -138,12 +184,17 @@ export default function App() {
     setSubmitting(true);
     if (source === 'list') setCheckingBib(bib);
     try {
-      const resp = await fetch('/api/checkin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bib, source }),
-      });
-      const data = (await resp.json()) as CheckInResponse;
+      let data: CheckInResponse;
+      if (directClientRef.current) {
+        data = await directClientRef.current.submitCheckIn(bib, source);
+      } else {
+        const resp = await fetch('/api/checkin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bib, source }),
+        });
+        data = (await resp.json()) as CheckInResponse;
+      }
       setLastResult(data);
       setModalResult(data);
 
@@ -159,7 +210,7 @@ export default function App() {
         ok: false,
         status: 'error',
         bib,
-        message: 'Tidak dapat menghubungi server lokal. Periksa koneksi jaringan.',
+        message: 'Tidak dapat menghubungi server sinkronisasi. Periksa koneksi jaringan.',
       };
       setLastResult(fallback);
       setModalResult(fallback);
@@ -173,10 +224,15 @@ export default function App() {
   const handleSyncNow = useCallback(async () => {
     setRetrying(true);
     try {
-      const resp = await fetch('/api/sync-now', { method: 'POST' });
-      if (resp.ok) {
-        const snapshot = (await resp.json()) as ServerStateSnapshot;
+      if (directClientRef.current) {
+        const snapshot = await directClientRef.current.syncNow();
         setState(snapshot);
+      } else {
+        const resp = await fetch('/api/sync-now', { method: 'POST' });
+        if (resp.ok) {
+          const snapshot = (await resp.json()) as ServerStateSnapshot;
+          setState(snapshot);
+        }
       }
     } finally {
       setRetrying(false);
@@ -184,6 +240,11 @@ export default function App() {
   }, []);
 
   const handleFlushQueue = useCallback(async () => {
+    if (directClientRef.current) {
+      const snapshot = await directClientRef.current.flushQueue();
+      setState(snapshot);
+      return;
+    }
     const resp = await fetch('/api/queue/flush', { method: 'POST' });
     if (resp.ok) {
       const snapshot = (await resp.json()) as ServerStateSnapshot;
@@ -193,6 +254,11 @@ export default function App() {
 
   const handleSaveConfig = useCallback(async (appsScriptUrl: string, syncIntervalMs: number) => {
     try {
+      if (directClientRef.current) {
+        const result = await directClientRef.current.updateConfig(appsScriptUrl, syncIntervalMs);
+        if (result.state) setState(result.state);
+        return { ok: result.ok, error: result.error };
+      }
       const resp = await fetch('/api/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -205,7 +271,7 @@ export default function App() {
       if (data.state) setState(data.state);
       return { ok: true };
     } catch {
-      return { ok: false, error: 'Gagal menghubungi server untuk menyimpan pengaturan.' };
+      return { ok: false, error: 'Gagal menyimpan pengaturan koneksi.' };
     }
   }, []);
 
