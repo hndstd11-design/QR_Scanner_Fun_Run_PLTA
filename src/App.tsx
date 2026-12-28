@@ -4,6 +4,7 @@ import {
   CameraOff,
   CheckCircle2,
   Clock,
+  Gift,
   History,
   Settings,
   Users,
@@ -21,10 +22,11 @@ import { CheckInModal } from './components/CheckInModal';
 import { ParticipantsView } from './components/ParticipantsView';
 import { HistoryView } from './components/HistoryView';
 import { ConnectionView } from './components/ConnectionView';
+import { DoorPrizeView } from './components/DoorPrizeView';
 import { formatClock, playScanBeep, SOUND_OPTIONS, type SoundStyle } from './utils/audio';
 import { DirectGasSyncClient, isStaticHostMode } from './utils/directGasClient';
 
-type ActiveTab = 'scanner' | 'participants' | 'history' | 'connection';
+type ActiveTab = 'scanner' | 'participants' | 'doorprize' | 'history' | 'connection';
 
 const INITIAL_STATE: ServerStateSnapshot = {
   status: 'connecting',
@@ -311,9 +313,17 @@ export default function App() {
   const navItems: Array<{ id: ActiveTab; label: string; icon: typeof ScanLine }> = [
     { id: 'scanner', label: 'Scanner', icon: ScanLine },
     { id: 'participants', label: 'Peserta', icon: Users },
+    { id: 'doorprize', label: 'Door Prize', icon: Gift },
     { id: 'history', label: 'Riwayat', icon: History },
     { id: 'connection', label: 'Koneksi', icon: Settings },
   ];
+
+  const handleSelectTab = (tab: ActiveTab) => {
+    if (tab !== 'scanner' && cameraActive) {
+      setCameraActive(false);
+    }
+    setActiveTab(tab);
+  };
 
   const handlePrimaryCameraAction = () => {
     if (activeTab !== 'scanner') {
@@ -344,7 +354,7 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => handleSelectTab(item.id)}
                   className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
                     active
                       ? 'text-white border-amber-400'
@@ -568,6 +578,10 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'doorprize' && (
+          <DoorPrizeView participants={state.participants} />
+        )}
+
         {activeTab === 'history' && <HistoryView logs={state.logs} />}
 
         {activeTab === 'connection' && (
@@ -588,7 +602,7 @@ export default function App() {
 
       {/* Mobile thumb-zone bottom navigation */}
       <nav
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-[#14352B] bg-[#051612]/95 backdrop-blur-md grid grid-cols-4 h-16"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-[#14352B] bg-[#051612]/95 backdrop-blur-md grid grid-cols-5 h-16"
         aria-label="Navigasi bawah"
       >
         {navItems.map((item) => {
@@ -598,12 +612,12 @@ export default function App() {
             <button
               key={item.id}
               type="button"
-              onClick={() => setActiveTab(item.id)}
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors cursor-pointer ${
+              onClick={() => handleSelectTab(item.id)}
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 active ? 'text-amber-300' : 'text-[#9FC4B8]'
               }`}
             >
-              <Icon className="w-5 h-5" aria-hidden="true" />
+              <Icon className="w-4.5 h-4.5" aria-hidden="true" />
               <span>{item.label}</span>
             </button>
           );
