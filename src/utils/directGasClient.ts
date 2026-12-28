@@ -72,6 +72,57 @@ function normalizeParticipant(raw: Record<string, unknown>): Participant | null 
   };
 }
 
+function requestGasJsonpOnly(
+  baseUrl: string,
+  params: Record<string, string>,
+  timeoutMs = 15000
+): Promise<Record<string, unknown>> {
+  const url = new URL(baseUrl);
+  Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+  url.searchParams.set('_t', String(Date.now()));
+
+  return new Promise((resolve, reject) => {
+    const cbName = `funrunStaticCb_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
+    const script = document.createElement('script');
+    let settled = false;
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      script.parentNode?.removeChild(script);
+      try {
+        delete (window as unknown as Record<string, unknown>)[cbName];
+      } catch {
+        (window as unknown as Record<string, unknown>)[cbName] = undefined;
+      }
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('Timeout menghubungi Apps Script. Pastikan deployment diatur ke "Anyone".'));
+    }, timeoutMs);
+
+    (window as unknown as Record<string, unknown>)[cbName] = (payload: Record<string, unknown>) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(payload);
+    };
+
+    script.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('AUTH_REQUIRED'));
+    };
+
+    url.searchParams.set('callback', cbName);
+    script.src = url.toString();
+    document.body.appendChild(script);
+  });
+}
+
 function requestGasJsonOrJsonp(
   baseUrl: string,
   params: Record<string, string>,
@@ -90,7 +141,7 @@ function requestGasJsonOrJsonp(
       else reject(val);
     };
 
-    // 1. Standard CORS fetch first
+    // 1. Standard CORS fetch first (read-only operations only)
     const controller = new AbortController();
     const fetchTimer = setTimeout(() => controller.abort(), Math.min(timeoutMs, 8000));
     fetch(url.toString(), { method: 'GET', cache: 'no-store', credentials: 'omit', signal: controller.signal })
@@ -106,34 +157,10 @@ function requestGasJsonOrJsonp(
       .catch(() => {
         clearTimeout(fetchTimer);
         // 2. Fallback to JSONP <script> for Apps Script cross-origin redirects
-        const cbName = `funrunStaticCb_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
-        const script = document.createElement('script');
-        const cleanup = () => {
-          clearTimeout(timer);
-          script.parentNode?.removeChild(script);
-          try {
-            delete (window as unknown as Record<string, unknown>)[cbName];
-          } catch {
-            (window as unknown as Record<string, unknown>)[cbName] = undefined;
-          }
-        };
-        const timer = setTimeout(() => {
-          cleanup();
-          finish(false, new Error('Timeout menghubungi Apps Script. Pastikan deployment diatur ke "Anyone".'));
-        }, timeoutMs);
-
-        (window as unknown as Record<string, unknown>)[cbName] = (payload: Record<string, unknown>) => {
-          cleanup();
-          finish(true, payload);
-        };
-        script.onerror = () => {
-          cleanup();
-          finish(false, new Error('AUTH_REQUIRED'));
-        };
-        const jsonpUrl = new URL(url.toString());
-        jsonpUrl.searchParams.set('callback', cbName);
-        script.src = jsonpUrl.toString();
-        document.body.appendChild(script);
+        requestGasJsonpOnly(baseUrl, params, timeoutMs).then(
+          (data) => finish(true, data),
+          (err) => finish(false, err)
+        );
       });
   });
 }
@@ -333,7 +360,8 @@ export class DirectGasSyncClient {
     }
 
     try {
-      const payload = await requestGasJsonOrJsonp(this.appsScriptUrl, { action: 'checkin', bib: cleanBib });
+      // Single JSONP call for mutations so Apps Script never executes check-in twice
+      const payload = await requestGasJsonpOnly(this.appsScriptUrl, { action: 'checkin', bib: cleanBib });
       if (payload.success === true) {
         const p =
           payload.participant && typeof payload.participant === 'object'
@@ -401,7 +429,7 @@ export class DirectGasSyncClient {
     const pending = [...this.queue];
     for (const item of pending) {
       try {
-        const payload = await requestGasJsonOrJsonp(this.appsScriptUrl, { action: 'checkin', bib: item.bib });
+        const payload = await requestGasJsonpOnly(this.appsScriptUrl, { action: 'checkin', bib: item.bib });
         this.queue = this.queue.filter((q) => q.id !== item.id);
         if (payload.success === true && payload.participant && typeof payload.participant === 'object') {
           const p = normalizeParticipant(payload.participant as Record<string, unknown>);

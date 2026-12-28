@@ -9,6 +9,7 @@ interface QrScannerPanelProps {
   onCameraActiveChange: (active: boolean) => void;
   onSubmitBib: (bib: string, source: CheckInSource) => Promise<void>;
   submitting: boolean;
+  isPaused: boolean;
   soundEnabled: boolean;
   onToggleSound: () => void;
   soundStyle: SoundStyle;
@@ -17,11 +18,19 @@ interface QrScannerPanelProps {
   onToggleAutoDismiss: () => void;
 }
 
+function normalizeScanKey(raw: string): string {
+  const text = String(raw || '').trim().toUpperCase();
+  const match = text.match(/\b(10\d{3,})\b/) || text.match(/\b(\d{4,})\b/);
+  if (match?.[1]) return match[1];
+  return text.replace(/[^A-Z0-9_-]/g, '');
+}
+
 export function QrScannerPanel({
   cameraActive,
   onCameraActiveChange,
   onSubmitBib,
   submitting,
+  isPaused,
   soundEnabled,
   onToggleSound,
   soundStyle,
@@ -30,7 +39,10 @@ export function QrScannerPanel({
   onToggleAutoDismiss,
 }: QrScannerPanelProps) {
   const scannerRef = useRef<Html5Qrcode | null>(null);
-  const lastCodeRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
+  const lastCodeRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
+  const inFlightRef = useRef(false);
+  const pausedRef = useRef(isPaused);
+  pausedRef.current = isPaused;
   const manualInputRef = useRef<HTMLInputElement | null>(null);
 
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
@@ -74,14 +86,21 @@ export function QrScannerPanel({
             aspectRatio: 1.333,
           },
           (decodedText) => {
+            if (pausedRef.current || inFlightRef.current) return;
             const raw = String(decodedText || '').trim();
-            if (!raw) return;
+            const key = normalizeScanKey(raw);
+            if (!key) return;
             const now = Date.now();
-            if (raw === lastCodeRef.current.code && now - lastCodeRef.current.at < 3200) {
+            // Same QR cooldown: 5 seconds after last scan completion
+            if (key === lastCodeRef.current.key && now - lastCodeRef.current.at < 5000) {
               return;
             }
-            lastCodeRef.current = { code: raw, at: now };
-            void onSubmitBib(raw, 'camera');
+            inFlightRef.current = true;
+            lastCodeRef.current = { key, at: now };
+            void onSubmitBib(raw, 'camera').finally(() => {
+              lastCodeRef.current = { key, at: Date.now() };
+              inFlightRef.current = false;
+            });
           },
           () => undefined
         );

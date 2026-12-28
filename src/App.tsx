@@ -84,6 +84,7 @@ export default function App() {
   soundRef.current = soundEnabled;
   const soundStyleRef = useRef(soundStyle);
   soundStyleRef.current = soundStyle;
+  const submittingRef = useRef(false);
   const directClientRef = useRef<DirectGasSyncClient | null>(null);
   const [useDirectMode, setUseDirectMode] = useState<boolean>(() => isStaticHostMode());
 
@@ -200,6 +201,8 @@ export default function App() {
   }, []);
 
   const handleSubmitBib = useCallback(async (bib: string, source: CheckInSource) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     if (source === 'list') setCheckingBib(bib);
     try {
@@ -235,6 +238,7 @@ export default function App() {
       setModalResult(fallback);
       playScanBeep('error', soundRef.current, soundStyleRef.current);
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
       setCheckingBib(null);
     }
@@ -435,6 +439,7 @@ export default function App() {
                   onCameraActiveChange={setCameraActive}
                   onSubmitBib={handleSubmitBib}
                   submitting={submitting}
+                  isPaused={Boolean(modalResult) || submitting}
                   soundEnabled={soundEnabled}
                   onToggleSound={toggleSound}
                   soundStyle={soundStyle}
